@@ -952,10 +952,36 @@ input:focus-visible {
   accent-color: var(--brand);
 }
 
-.video-editor-fields {
+.video-editor-trim-controls {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid #e3e1ee;
+  border-radius: 9px;
+  background: white;
+}
+
+.video-editor-trim-point {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 42px;
+  align-items: center;
   gap: 10px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.video-editor-trim-point input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--brand);
+}
+
+.video-editor-trim-point output {
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .video-editor-crop-fields {
@@ -973,10 +999,6 @@ input:focus-visible {
   color: var(--ink);
   font-size: 11px;
   font-weight: 650;
-}
-
-.video-editor-crop-fields .video-editor-fields {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .video-editor-processing {
@@ -1914,10 +1936,6 @@ input:focus-visible {
 
   .material-add-files {
     grid-template-columns: 1fr;
-  }
-
-  .video-editor-crop-fields .video-editor-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .video-editor-controls {

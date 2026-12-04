@@ -73,8 +73,9 @@ S3/R2 `PUT` URLs, with per-file progress, and are limited to 50 MB. Supported
 files include videos, office documents, PDFs, text files, raster images, and
 ZIP archives. The API verifies the selected file type before signing and checks
 the uploaded object's actual type and size before saving its material record.
-For videos, admins can trim and crop a copy in the browser before upload; the
-original and edited copy are saved as separate files. Editing uses browser
+For videos, admins can trim with the timeline sliders and crop by dragging on
+the preview; no timecodes or crop dimensions need to be entered. The original
+and edited copy are saved as separate files. Editing uses browser
 recording support and runs in real time, so long clips can take a while to
 process. The original can still be uploaded if the browser cannot preview or
 edit a particular video format. Admin material cards show the same inline

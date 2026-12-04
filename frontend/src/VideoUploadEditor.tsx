@@ -270,11 +270,6 @@ export default function VideoUploadEditor({
     drawPreview()
   }
 
-  function updateCropField(field: keyof CropRect, value: number) {
-    if (!Number.isFinite(value)) return
-    updateCrop({ ...selectedCrop, [field]: value })
-  }
-
   function pointFromPointer(event: PointerEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current
     if (!canvas || dimensions.width === 0 || dimensions.height === 0) {
@@ -385,9 +380,9 @@ export default function VideoUploadEditor({
     if (!Number.isFinite(value)) return
     clearEditedCopy()
     if (which === 'start') {
-      setTrimStart(clamp(value, 0, duration))
+      setTrimStart(clamp(value, 0, Math.max(0, trimEnd - 0.1)))
     } else {
-      setTrimEnd(clamp(value, 0, duration))
+      setTrimEnd(clamp(value, Math.min(duration, trimStart + 0.1), duration))
     }
   }
 
@@ -613,7 +608,7 @@ export default function VideoUploadEditor({
       <div className="video-editor-heading">
         <div>
           <strong>{file.name}</strong>
-          <p>Trim the clip and drag on the preview to select a crop. The original stays unchanged.</p>
+          <p>Drag the start and end sliders to trim, or drag on the video to crop. The original stays unchanged.</p>
         </div>
         <span className="video-editor-resolution">
           {dimensions.width > 0 ? `${dimensions.width} × ${dimensions.height}` : 'Loading preview…'}
@@ -645,7 +640,7 @@ export default function VideoUploadEditor({
           <div className="video-editor-preview-frame">
             <canvas
               aria-describedby={`video-editor-help-${editorId}`}
-              aria-label={`Crop preview for ${file.name}. Use the crop fields below for precise adjustment.`}
+              aria-label={`Crop preview for ${file.name}. Drag across the video to select the crop area.`}
               className="video-editor-preview"
               onPointerCancel={handlePointerUp}
               onPointerDown={handlePointerDown}
@@ -685,61 +680,42 @@ export default function VideoUploadEditor({
             </span>
           </div>
 
-          <div className="video-editor-fields">
-            <label className="form-field" htmlFor={`video-trim-start-${editorId}`}>
-              <span>Trim start (seconds)</span>
+          <div className="video-editor-trim-controls" aria-label="Trim selection">
+            <label className="video-editor-trim-point" htmlFor={`video-trim-start-${editorId}`}>
+              <span>Start</span>
               <input
                 disabled={disabled || processing}
                 id={`video-trim-start-${editorId}`}
-                max={duration}
+                max={Math.max(0, trimEnd - 0.1)}
                 min={0}
                 onChange={(event) => setTrimPoint('start', Number(event.target.value))}
-                step={0.1}
-                type="number"
+                step="any"
+                type="range"
                 value={trimStart}
               />
+              <output>{formatTime(trimStart)}</output>
             </label>
-            <label className="form-field" htmlFor={`video-trim-end-${editorId}`}>
-              <span>Trim end (seconds)</span>
+            <label className="video-editor-trim-point" htmlFor={`video-trim-end-${editorId}`}>
+              <span>End</span>
               <input
                 disabled={disabled || processing}
                 id={`video-trim-end-${editorId}`}
+                min={Math.min(duration, trimStart + 0.1)}
                 max={duration}
-                min={0}
                 onChange={(event) => setTrimPoint('end', Number(event.target.value))}
-                step={0.1}
-                type="number"
+                step="any"
+                type="range"
                 value={trimEnd}
               />
+              <output>{formatTime(trimEnd)}</output>
             </label>
           </div>
 
           <fieldset className="video-editor-crop-fields">
-            <legend>Crop area (pixels)</legend>
+            <legend>Crop area</legend>
             <p id={`video-editor-help-${editorId}`}>
-              Drag on the preview to draw a crop area, or adjust its bounds below.
+              Drag across the video to select the crop area. The shaded area will be removed.
             </p>
-            <div className="video-editor-fields">
-              {([
-                ['x', 'Left'],
-                ['y', 'Top'],
-                ['width', 'Width'],
-                ['height', 'Height'],
-              ] as const).map(([field, label]) => (
-                <label className="form-field" key={field}>
-                  <span>{label}</span>
-                  <input
-                    disabled={disabled || processing}
-                    max={field === 'x' || field === 'width' ? dimensions.width : dimensions.height}
-                    min={field === 'x' || field === 'y' ? 0 : 2}
-                    onChange={(event) => updateCropField(field, Number(event.target.value))}
-                    step={1}
-                    type="number"
-                    value={selectedCrop[field]}
-                  />
-                </label>
-              ))}
-            </div>
             <button
               className="text-button"
               disabled={
