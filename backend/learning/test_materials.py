@@ -1,14 +1,13 @@
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from rest_framework.test import APITestCase
 from django.test import override_settings
+from rest_framework.test import APITestCase
 
 from accounts.models import User
 from learning.material_serializers import MAX_FILE_SIZE_BYTES
-from learning.material_storage import create_upload_url
+from learning.material_storage import StorageNotConfigured, create_upload_url
 from learning.models import Material, MaterialFile, MaterialGroup, StudentGroup
-from learning.material_storage import StorageNotConfigured
 
 MATERIALS_URL = "/api/admin/materials/"
 SIGN_URL = f"{MATERIALS_URL}uploads/sign/"
@@ -132,6 +131,57 @@ class AdminMaterialApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertIn("Storage is not configured", response.data["detail"])
+
+    @patch(
+        "learning.material_views.create_download_url",
+        return_value="https://storage.example/preview",
+    )
+    def test_admin_can_preview_an_attached_video(self, create_download_url):
+        material = self.create_material()
+        video_file = MaterialFile.objects.create(
+            material=material,
+            file_key=f"materials/{self.admin.pk}/{'c' * 32}/lecture.mp4",
+            file_name="lecture.mp4",
+            file_type="video/mp4",
+            size_bytes=1234,
+        )
+        self.client.force_login(self.admin)
+
+        response = self.client.get(
+            f"{MATERIALS_URL}{material.pk}/files/{video_file.pk}/preview/"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["url"], "https://storage.example/preview")
+        create_download_url.assert_called_once_with(
+            video_file.file_key,
+            video_file.file_type,
+            video_file.file_name,
+            "inline",
+        )
+
+    def test_admin_preview_rejects_non_previewable_files_and_students(self):
+        material = self.create_material()
+        document = MaterialFile.objects.create(
+            material=material,
+            file_key=f"materials/{self.admin.pk}/{'d' * 32}/handout.docx",
+            file_name="handout.docx",
+            file_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            size_bytes=1234,
+        )
+        self.client.force_login(self.admin)
+        with patch("learning.material_views.create_download_url") as create_download_url:
+            unsupported = self.client.get(
+                f"{MATERIALS_URL}{material.pk}/files/{document.pk}/preview/"
+            )
+        self.assertEqual(unsupported.status_code, 400)
+        create_download_url.assert_not_called()
+
+        self.client.force_login(self.student)
+        forbidden = self.client.get(
+            f"{MATERIALS_URL}{material.pk}/files/{document.pk}/preview/"
+        )
+        self.assertEqual(forbidden.status_code, 403)
 
     @override_settings(
         AWS_STORAGE_BUCKET_NAME="learning-tests",

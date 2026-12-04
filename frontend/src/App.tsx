@@ -24,6 +24,7 @@ import {
   resourceRequest,
   type AuthUser,
 } from './auth/api'
+import VideoUploadEditor from './VideoUploadEditor'
 
 function Brand() {
   return (
@@ -1238,6 +1239,31 @@ const MATERIAL_FILE_ACCEPT =
   '.mp4,.mov,.webm,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.zip'
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 
+function isVideoFile(file: File): boolean {
+  return file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name)
+}
+
+function expandEditedFiles(files: File[], editedFiles: Map<File, File>): File[] {
+  return files.flatMap((file) => {
+    const editedFile = editedFiles.get(file)
+    return editedFile ? [file, editedFile] : [file]
+  })
+}
+
+function updateEditedVideo(
+  current: Map<File, File>,
+  source: File,
+  edited: File | null,
+): Map<File, File> {
+  const updated = new Map(current)
+  if (edited) {
+    updated.set(source, edited)
+  } else {
+    updated.delete(source)
+  }
+  return updated
+}
+
 function formatFileSize(sizeBytes: number): string {
   if (sizeBytes < 1024) return `${sizeBytes} B`
   const units = ['KB', 'MB', 'GB']
@@ -1356,8 +1382,15 @@ function AdminMaterialCard({
     material.groups.map((group) => group.id),
   )
   const [filesToAdd, setFilesToAdd] = useState<File[]>([])
+  const [editedFilesToAdd, setEditedFilesToAdd] = useState<Map<File, File>>(
+    () => new Map(),
+  )
   const [fileProgress, setFileProgress] = useState<FileUploadProgress[]>([])
   const [working, setWorking] = useState(false)
+  const [videoEditing, setVideoEditing] = useState(false)
+  const [previewUrls, setPreviewUrls] = useState<Record<number, PreviewUrl>>({})
+  const previewUrlsRef = useRef<Record<number, PreviewUrl>>({})
+  const [previewError, setPreviewError] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
   const updateProgress = useCallback(
     (index: number, progress: number, statusText: string) => {
@@ -1372,6 +1405,71 @@ function AdminMaterialCard({
     [],
   )
   const uploadFiles = useMaterialUpload(updateProgress)
+  const filesToUpload = expandEditedFiles(filesToAdd, editedFilesToAdd)
+
+  useEffect(() => {
+    let active = true
+    let checking = false
+
+    const refreshPreviews = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const previewsToSign = material.files.filter((file) => {
+          if (!previewKind(file)) return false
+          const current = previewUrlsRef.current[file.id]
+          return !current || current.expiresAt < Date.now() + 30_000
+        })
+        const newUrls = await Promise.all(
+          previewsToSign.map(async (file) => {
+            const result = await resourceRequest<{ url: string; expires_in: number }>(
+              `admin/materials/${material.id}/files/${file.id}/preview/`,
+            )
+            return [
+              file.id,
+              {
+                url: result.url,
+                expiresAt: Date.now() + result.expires_in * 1000,
+              },
+            ] as const
+          }),
+        )
+        if (!active) return
+        const availableIds = new Set(material.files.map((file) => file.id))
+        const currentUrls = Object.fromEntries(
+          Object.entries(previewUrlsRef.current).filter(([id]) =>
+            availableIds.has(Number(id)),
+          ),
+        )
+        const nextUrls = {
+          ...currentUrls,
+          ...Object.fromEntries(newUrls),
+        }
+        previewUrlsRef.current = nextUrls
+        setPreviewUrls(nextUrls)
+        setPreviewError('')
+      } catch (caught) {
+        if (active) {
+          setPreviewError(
+            caught instanceof Error
+              ? caught.message
+              : 'Could not load a material preview.',
+          )
+        }
+      } finally {
+        checking = false
+      }
+    }
+
+    void refreshPreviews()
+    const timer = window.setInterval(() => void refreshPreviews(), 60_000)
+    window.addEventListener('focus', refreshPreviews)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshPreviews)
+    }
+  }, [material.files, material.id])
 
   async function reportAndRefresh(message: string) {
     try {
@@ -1411,18 +1509,22 @@ function AdminMaterialCard({
   }
 
   async function addFiles() {
-    if (filesToAdd.length === 0) {
+    if (videoEditing) {
+      report('Wait for video editing to finish before uploading.')
+      return
+    }
+    if (filesToUpload.length === 0) {
       report('Choose at least one file to upload.')
       return
     }
-    if (filesToAdd.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
+    if (filesToUpload.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
       report('Each file must be 50 MB or smaller.')
       return
     }
     setWorking(true)
     report('')
     setFileProgress(
-      filesToAdd.map((file) => ({
+      filesToUpload.map((file) => ({
         fileName: file.name,
         progress: 0,
         status: 'Waiting',
@@ -1430,7 +1532,7 @@ function AdminMaterialCard({
     )
     let attachedFile = false
     try {
-      for (const [index, file] of filesToAdd.entries()) {
+      for (const [index, file] of filesToUpload.entries()) {
         const [upload] = await uploadFiles([file], index)
         await resourceRequest<MaterialFile>(
           `admin/materials/${material.id}/files/`,
@@ -1443,6 +1545,7 @@ function AdminMaterialCard({
         updateProgress(index, 100, 'Added')
       }
       setFilesToAdd([])
+      setEditedFilesToAdd(new Map())
       if (fileInput.current) fileInput.current.value = ''
       await reportAndRefresh('Files added to the material.')
     } catch (caught) {
@@ -1507,7 +1610,7 @@ function AdminMaterialCard({
         <div className="group-actions">
           <button
             className="text-button"
-            disabled={working}
+            disabled={working || videoEditing}
             onClick={() => {
               setTitle(material.title)
               setDescription(material.description)
@@ -1520,7 +1623,7 @@ function AdminMaterialCard({
           </button>
           <button
             className="danger-button"
-            disabled={working}
+            disabled={working || videoEditing}
             onClick={() => void deleteMaterial()}
             type="button"
           >
@@ -1586,26 +1689,33 @@ function AdminMaterialCard({
         {material.files.length > 0 ? (
           <ul className="material-file-list">
             {material.files.map((file) => (
-              <li key={file.id}>
-                <span>
-                  <strong>{file.file_name}</strong>
-                  <small>{formatFileSize(file.size_bytes)}</small>
-                </span>
-                <button
-                  aria-label={`Remove ${file.file_name}`}
-                  className="danger-button"
-                  disabled={working}
-                  onClick={() => void removeFile(file)}
-                  type="button"
-                >
-                  Remove
-                </button>
+              <li className="admin-material-file" key={file.id}>
+                <div className="admin-material-file-heading">
+                  <span>
+                    <strong>{file.file_name}</strong>
+                    <small>{formatFileSize(file.size_bytes)}</small>
+                  </span>
+                  <button
+                    aria-label={`Remove ${file.file_name}`}
+                    className="danger-button"
+                    disabled={working}
+                    onClick={() => void removeFile(file)}
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <MaterialFilePreview
+                  file={file}
+                  previewUrl={previewUrls[file.id]?.url}
+                />
               </li>
             ))}
           </ul>
         ) : (
           <p className="material-muted">No files attached.</p>
         )}
+        {previewError && <p className="material-preview-error" role="alert">{previewError}</p>}
       </div>
 
       <div className="material-add-files">
@@ -1613,21 +1723,44 @@ function AdminMaterialCard({
           <span>Add files (up to 50 MB each)</span>
           <input
             accept={MATERIAL_FILE_ACCEPT}
+            disabled={working || videoEditing}
             id={`material-add-files-${material.id}`}
             multiple
-            onChange={(event) => setFilesToAdd(Array.from(event.currentTarget.files ?? []))}
+            onChange={(event) => {
+              setFilesToAdd(Array.from(event.currentTarget.files ?? []))
+              setEditedFilesToAdd(new Map())
+            }}
             ref={fileInput}
             type="file"
           />
         </label>
-        {filesToAdd.length > 0 && (
+        {filesToAdd.map((file, index) =>
+          isVideoFile(file) ? (
+            <VideoUploadEditor
+              disabled={working || videoEditing}
+              editedFile={editedFilesToAdd.get(file)}
+              file={file}
+              key={`${file.name}-${file.lastModified}-${file.size}-${index}`}
+              maxFileSizeBytes={MAX_FILE_SIZE_BYTES}
+              onEdited={(editedFile) => {
+                setEditedFilesToAdd((current) =>
+                  updateEditedVideo(current, file, editedFile),
+                )
+              }}
+              onProcessingChange={setVideoEditing}
+            />
+          ) : null,
+        )}
+        {filesToUpload.length > 0 && (
           <button
             className="secondary-button compact-button"
-            disabled={working}
+            disabled={working || videoEditing}
             onClick={() => void addFiles()}
             type="button"
           >
-            {working ? 'Uploading…' : `Upload ${filesToAdd.length} file${filesToAdd.length === 1 ? '' : 's'}`}
+            {working
+              ? 'Uploading…'
+              : `Upload ${filesToUpload.length} file${filesToUpload.length === 1 ? '' : 's'}`}
           </button>
         )}
         {fileProgress.length > 0 && (
@@ -1659,9 +1792,11 @@ function AdminMaterialsPage() {
   const [kind, setKind] = useState<LearningMaterial['kind']>('DOCUMENT')
   const [selectedGroups, setSelectedGroups] = useState<number[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [editedFiles, setEditedFiles] = useState<Map<File, File>>(() => new Map())
   const [fileProgress, setFileProgress] = useState<FileUploadProgress[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [videoEditing, setVideoEditing] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -1678,6 +1813,7 @@ function AdminMaterialsPage() {
     [],
   )
   const uploadFiles = useMaterialUpload(updateProgress)
+  const filesToUpload = expandEditedFiles(selectedFiles, editedFiles)
 
   const loadMaterials = useCallback(async () => {
     const [availableMaterials, availableGroups] = await Promise.all([
@@ -1725,17 +1861,21 @@ function AdminMaterialsPage() {
 
   async function createMaterial(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (selectedFiles.length === 0) {
+    if (videoEditing) {
+      report('Wait for video editing to finish before creating the material.')
+      return
+    }
+    if (filesToUpload.length === 0) {
       report('Choose at least one file for the material.')
       return
     }
-    if (selectedFiles.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
+    if (filesToUpload.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
       report('Each file must be 50 MB or smaller.')
       return
     }
     setSaving(true)
     setFileProgress(
-      selectedFiles.map((file) => ({
+      filesToUpload.map((file) => ({
         fileName: file.name,
         progress: 0,
         status: 'Waiting',
@@ -1744,7 +1884,7 @@ function AdminMaterialsPage() {
     report('')
     let materialCreated = false
     try {
-      const uploadedFiles = await uploadFiles(selectedFiles)
+      const uploadedFiles = await uploadFiles(filesToUpload)
       await resourceRequest<LearningMaterial>('admin/materials/', {
         method: 'POST',
         body: JSON.stringify({
@@ -1761,6 +1901,7 @@ function AdminMaterialsPage() {
       setKind('DOCUMENT')
       setSelectedGroups([])
       setSelectedFiles([])
+      setEditedFiles(new Map())
       setFileProgress([])
       if (fileInput.current) fileInput.current.value = ''
       report('Material created and assigned.', 'success')
@@ -1812,7 +1953,10 @@ function AdminMaterialsPage() {
         <form className="material-create-form" onSubmit={createMaterial}>
           <div className="material-form-heading">
             <h2>Create a material</h2>
-            <p>Files upload directly to secure file storage. Each file may be up to 50 MB.</p>
+            <p>
+              Files upload directly to secure storage and may be up to 50 MB each.
+              Trim or crop videos before upload; both the original and edited copy are kept.
+            </p>
           </div>
           <div className="material-form-fields">
             <label className="form-field" htmlFor="material-kind">
@@ -1863,14 +2007,16 @@ function AdminMaterialsPage() {
               <small>Use Ctrl or Command to select more than one group.</small>
             </label>
             <label className="form-field material-file-field" htmlFor="material-files">
-              <span>Files (at least one)</span>
+              <span>Files (at least one; 50 MB maximum per file)</span>
               <input
                 accept={MATERIAL_FILE_ACCEPT}
+                disabled={saving || videoEditing}
                 id="material-files"
                 multiple
                 onChange={(event) => {
                   const files = Array.from(event.currentTarget.files ?? [])
                   setSelectedFiles(files)
+                  setEditedFiles(new Map())
                   setFileProgress(
                     files.map((file) => ({
                       fileName: file.name,
@@ -1891,11 +2037,30 @@ function AdminMaterialsPage() {
               />
             </label>
           </div>
+          <div className="video-editor-list">
+            {selectedFiles.map((file, index) =>
+              isVideoFile(file) ? (
+                <VideoUploadEditor
+                  disabled={saving || videoEditing}
+                  editedFile={editedFiles.get(file)}
+                  file={file}
+                  key={`${file.name}-${file.lastModified}-${file.size}-${index}`}
+                  maxFileSizeBytes={MAX_FILE_SIZE_BYTES}
+                  onEdited={(editedFile) => {
+                    setEditedFiles((current) =>
+                      updateEditedVideo(current, file, editedFile),
+                    )
+                  }}
+                  onProcessingChange={setVideoEditing}
+                />
+              ) : null,
+            )}
+          </div>
           {fileProgress.length > 0 && (
             <ul className="material-upload-progress" aria-live="polite">
               {fileProgress.map((upload, index) => (
                 <li key={`${upload.fileName}-${index}`}>
-                  <span>{upload.fileName} ({formatFileSize(selectedFiles[index]?.size ?? 0)}) · {upload.status}</span>
+                  <span>{upload.fileName} ({formatFileSize(filesToUpload[index]?.size ?? 0)}) · {upload.status}</span>
                   <progress
                     aria-label={`${upload.fileName} upload progress`}
                     max={100}
@@ -1907,7 +2072,7 @@ function AdminMaterialsPage() {
           )}
           {error && <Message>{error}</Message>}
           {notice && <Message kind="success">{notice}</Message>}
-          <button className="primary-button" disabled={saving} type="submit">
+          <button className="primary-button" disabled={saving || videoEditing} type="submit">
             {saving ? 'Uploading and saving…' : 'Create material'}
           </button>
         </form>
@@ -2969,6 +3134,60 @@ function previewKind(file: MaterialFile): 'video' | 'pdf' | 'image' | null {
   return null
 }
 
+function MaterialFilePreview({
+  file,
+  previewUrl,
+}: {
+  file: MaterialFile
+  previewUrl?: string
+}) {
+  const kind = previewKind(file)
+  if (kind === 'video') {
+    return previewUrl ? (
+      <video
+        aria-label={`Play ${file.file_name}`}
+        className="student-file-video"
+        controls
+        preload="metadata"
+        src={previewUrl}
+      />
+    ) : (
+      <p className="student-dashboard-muted" role="status">
+        Preparing video preview…
+      </p>
+    )
+  }
+  if (kind === 'pdf') {
+    return previewUrl ? (
+      <iframe
+        className="student-file-pdf"
+        loading="lazy"
+        src={previewUrl}
+        title={`Preview ${file.file_name}`}
+      />
+    ) : (
+      <p className="student-dashboard-muted" role="status">
+        Preparing document preview…
+      </p>
+    )
+  }
+  if (kind === 'image') {
+    return previewUrl ? (
+      <img
+        alt={`Preview of ${file.file_name}`}
+        className="student-file-image"
+        loading="lazy"
+        src={previewUrl}
+      />
+    ) : (
+      <p className="student-dashboard-muted" role="status">
+        Preparing image preview…
+      </p>
+    )
+  }
+  return null
+}
+
 function StudentMaterialDetailPage() {
   const { materialId = '' } = useParams()
   const { logout } = useAuth()
@@ -3109,7 +3328,6 @@ function StudentMaterialDetailPage() {
               {material.files.length === 0 ? (
                 <p className="groups-empty">No files are currently attached.</p>
               ) : material.files.map((file) => {
-                const kind = previewKind(file)
                 const previewUrl = previewUrls[file.id]?.url
                 return (
                   <article className="student-detail-file" key={file.id}>
@@ -3127,49 +3345,7 @@ function StudentMaterialDetailPage() {
                         {downloadingFileId === file.id ? 'Preparing…' : 'Download'}
                       </button>
                     </div>
-                    {kind === 'video' && (
-                      previewUrl ? (
-                        <video
-                          aria-label={`Play ${file.file_name}`}
-                          className="student-file-video"
-                          controls
-                          preload="metadata"
-                          src={previewUrl}
-                        />
-                      ) : (
-                        <p className="student-dashboard-muted" role="status">
-                          Preparing video preview…
-                        </p>
-                      )
-                    )}
-                    {kind === 'pdf' && (
-                      previewUrl ? (
-                        <iframe
-                          className="student-file-pdf"
-                          loading="lazy"
-                          src={previewUrl}
-                          title={`Preview ${file.file_name}`}
-                        />
-                      ) : (
-                        <p className="student-dashboard-muted" role="status">
-                          Preparing document preview…
-                        </p>
-                      )
-                    )}
-                    {kind === 'image' && (
-                      previewUrl ? (
-                        <img
-                          alt={`Preview of ${file.file_name}`}
-                          className="student-file-image"
-                          loading="lazy"
-                          src={previewUrl}
-                        />
-                      ) : (
-                        <p className="student-dashboard-muted" role="status">
-                          Preparing image preview…
-                        </p>
-                      )
-                    )}
+                    <MaterialFilePreview file={file} previewUrl={previewUrl} />
                   </article>
                 )
               })}

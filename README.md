@@ -68,12 +68,17 @@ Role-specific API access is checked by DRF permission classes on the server.
 
 Admins can create and manage learning materials at `/admin/materials`. The API
 is mounted at `/api/admin/materials/`; it checks admin permissions on every
-request. Files upload directly from the browser using short-lived presigned
-S3/R2 URLs, with per-file progress, and are limited to 2 GiB. Supported files
-include videos, office documents, PDFs, text files, raster images, and ZIP
-archives. The API verifies the selected file type before signing and checks the
-uploaded object's actual type and size before saving its material record. The
-presigned POST policy enforces the 2 GiB limit in the storage service.
+request. Files upload directly from the browser using short-lived signed
+S3/R2 `PUT` URLs, with per-file progress, and are limited to 50 MB. Supported
+files include videos, office documents, PDFs, text files, raster images, and
+ZIP archives. The API verifies the selected file type before signing and checks
+the uploaded object's actual type and size before saving its material record.
+For videos, admins can trim and crop a copy in the browser before upload; the
+original and edited copy are saved as separate files. Editing uses browser
+recording support and runs in real time, so long clips can take a while to
+process. The original can still be uploaded if the browser cannot preview or
+edit a particular video format. Admin material cards show the same inline
+video, PDF, and image previews available on the student material detail page.
 
 Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, and
 `AWS_SECRET_ACCESS_KEY` in `backend/.env`. For Cloudflare R2, set
@@ -81,7 +86,7 @@ Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, and
 `AWS_S3_REGION_NAME=auto`; for AWS S3, leave the endpoint blank and use the
 bucket's region. Set `AWS_S3_DOWNLOAD_URL_TTL` to control the short lifetime
 (in seconds, 300 by default) of preview and download links. The browser uploads
-directly to the bucket, so configure its CORS policy to allow `POST` requests
+directly to the bucket, so configure its CORS policy to allow `PUT` requests
 from `http://localhost:5173` and
 `http://127.0.0.1:5173`, with the `Content-Type` request header. The example
 environment file includes the storage settings.

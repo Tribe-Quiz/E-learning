@@ -4,6 +4,7 @@ from learning.material_views import (
     AdminMaterialDetailView,
     AdminMaterialFileAddView,
     AdminMaterialFileDetailView,
+    AdminMaterialFilePreviewView,
     AdminMaterialListCreateView,
     MaterialUploadSigningView,
 )
@@ -15,6 +16,11 @@ urlpatterns = [
         "<int:pk>/files/",
         AdminMaterialFileAddView.as_view(),
         name="admin-material-file-add",
+    ),
+    path(
+        "<int:pk>/files/<int:file_pk>/preview/",
+        AdminMaterialFilePreviewView.as_view(),
+        name="admin-material-file-preview",
     ),
     path(
         "<int:pk>/files/<int:file_pk>/",
