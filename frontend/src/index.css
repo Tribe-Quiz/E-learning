@@ -126,6 +126,13 @@ input:focus-visible {
   text-decoration: none;
 }
 
+.intro-panel .intro-sign-in-mobile {
+  display: none;
+  min-width: 170px;
+  margin-top: 28px;
+  text-decoration: none;
+}
+
 .intro-tagline {
   margin: 0;
   color: rgb(255 255 255 / 80%);
@@ -1746,6 +1753,16 @@ input:focus-visible {
 
   .intro-actions {
     flex-direction: column;
+  }
+
+  .intro-role-actions {
+    display: none;
+  }
+
+  .intro-panel .intro-sign-in-mobile {
+    display: inline-flex;
+    width: 100%;
+    justify-content: center;
   }
 
   .intro-actions a {

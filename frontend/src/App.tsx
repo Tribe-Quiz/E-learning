@@ -283,7 +283,7 @@ function IntroSplash() {
           <p>
             Your next idea, new skill, and big opportunity starts right here.
           </p>
-          <div className="intro-actions">
+          <div className="intro-actions intro-role-actions">
             <Link
               className="primary-button"
               to="/login?account=STUDENT"
@@ -297,6 +297,9 @@ function IntroSplash() {
               Admin sign in
             </Link>
           </div>
+          <Link className="primary-button intro-sign-in-mobile" to="/login">
+            Sign in
+          </Link>
         </div>
         <p className="intro-tagline">A brighter way to learn, together.</p>
       </section>
